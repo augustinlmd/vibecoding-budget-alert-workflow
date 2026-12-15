@@ -1,5 +1,4 @@
 import os
-import socket
 from datetime import datetime, timezone
 
 from pydantic import BaseModel
@@ -16,6 +15,7 @@ class ReportInput(BaseModel):
 
 @workflows.activity()
 async def net_probe() -> dict:
+    import socket
     out = {}
     for host in ["internal-ai-gateway.mistralai.com", "grafana-infra.cheetah-koi.ts.net", "api.mistral.ai"]:
         try:
