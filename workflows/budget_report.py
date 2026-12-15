@@ -42,15 +42,4 @@ class VibecodingUsageDailyReport:
     @workflows.workflow.entrypoint
     async def run(self, inp: ReportInput) -> dict:
         probe = await net_probe()
-        try:
-            team = await team_info(inp.team_id)
-            team_mtd = round(float(team.get("spend") or 0), 2)
-            team_budget = team.get("max_budget")
-        except Exception as e:
-            team_mtd, team_budget = None, str(e)[:200]
-        return {
-            "generated_at": datetime.now(timezone.utc).isoformat(),
-            "net": probe,
-            "team_mtd_usd": team_mtd,
-            "team_max_budget_usd": team_budget,
-        }
+        return {"generated_at": datetime.now(timezone.utc).isoformat(), "net": probe}
