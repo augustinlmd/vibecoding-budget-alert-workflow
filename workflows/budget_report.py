@@ -1,5 +1,4 @@
 import os
-from datetime import datetime, timezone
 
 from pydantic import BaseModel
 
@@ -16,7 +15,8 @@ class ReportInput(BaseModel):
 @workflows.activity()
 async def net_probe() -> dict:
     import socket
-    out = {}
+    from datetime import datetime, timezone
+    out = {"generated_at": datetime.now(timezone.utc).isoformat()}
     for host in ["internal-ai-gateway.mistralai.com", "grafana-infra.cheetah-koi.ts.net", "api.mistral.ai"]:
         try:
             out[host] = socket.gethostbyname(host)
@@ -41,5 +41,4 @@ async def team_info(team_id: str) -> dict:
 class VibecodingUsageDailyReport:
     @workflows.workflow.entrypoint
     async def run(self, inp: ReportInput) -> dict:
-        probe = await net_probe()
-        return {"generated_at": datetime.now(timezone.utc).isoformat(), "net": probe}
+        return await net_probe()
