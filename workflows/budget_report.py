@@ -6,66 +6,65 @@ from pydantic import BaseModel
 
 import mistralai.workflows as workflows
 
-# Grafana Mimir (read via GRAFANA_TOKEN secret bound at deploy time)
-GRAFANA = os.environ.get("GRAFANA_URL", "https://grafana-infra.cheetah-koi.ts.net")
-DS = os.environ.get("GRAFANA_DS_UID", "17540100-48ea-4637-bfe1-2ef50e76363f")
-TEAM = "VIBE CODING - SCIENCE"
+GW = "https://internal-ai-gateway.mistralai.com"
+TEAM = "a-science@mistral.ai"
 
 
 class ReportInput(BaseModel):
-    team: str = TEAM
+    team_id: str = TEAM
 
 
 @workflows.activity()
-async def grafana_query(expr: str) -> float:
-    token = os.environ["GRAFANA_TOKEN"]
+async def team_info(team_id: str) -> dict:
+    key = os.environ["LITELLM_MGMT_KEY"]
     async with httpx.AsyncClient(timeout=30.0) as client:
-        r = await client.post(
-            f"{GRAFANA}/api/ds/query",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json={
-                "queries": [{
-                    "datasource": {"type": "prometheus", "uid": DS},
-                    "expr": expr, "instant": True, "refId": "A",
-                    "intervalMs": 60000, "maxDataPoints": 100,
-                }],
-                "from": "now-16d", "to": "now",
-            },
-        )
+        r = await client.get(f"{GW}/team/info", params={"team_id": team_id},
+                             headers={"Authorization": f"Bearer {key}"})
         r.raise_for_status()
-        data = r.json()
-        frames = data.get("results", {}).get("A", {}).get("frames", [])
-        for fr in frames:
-            for f in fr.get("data", {}).get("values", [[]])[1] if False else fr.get("data", {}).get("values", []):
-                pass
-        vals = data.get("results", {}).get("A", {})
-        # parse prometheus instant response
-        try:
-            result = data["results"]["A"]
-            if "table" in result:
-                return float(result["table"]["rows"][0][1])
-            if "frames" in result:
-                fr = result["frames"][0]
-                v = fr["data"]["values"][1]
-                return float(v[0]) if v else 0.0
-        except Exception:
-            pass
-        return 0.0
+        return r.json().get("team_info", {})
+
+
+@workflows.activity()
+async def user_mtd(team_id: str, start_date: str) -> list:
+    """Per-user spend since start_date via /spend/logs (start_date only; end_date param is broken)."""
+    key = os.environ["LITELLM_MGMT_KEY"]
+    per_user: dict = {}
+    async with httpx.AsyncClient(timeout=60.0) as client:
+        page = 1
+        while page <= 200:
+            r = await client.get(
+                f"{GW}/spend/logs", params={"team_id": team_id, "start_date": start_date, "limit": 100, "page": page},
+                headers={"Authorization": f"Bearer {key}"},
+            )
+            r.raise_for_status()
+            logs = r.json()
+            if not isinstance(logs, list) or not logs:
+                break
+            for l in logs:
+                u = l.get("user_id") or l.get("end_user") or "?"
+                per_user[u] = per_user.get(u, 0.0) + float(l.get("spend") or 0.0)
+            if len(logs) < 100:
+                break
+            page += 1
+    rows = [{"user": u, "mtd_usd": round(v, 2), "over_20k": v > 20000.0} for u, v in per_user.items()]
+    rows.sort(key=lambda x: -x["mtd_usd"])
+    return rows
 
 
 @workflows.workflow.define(name="vibecoding-usage-daily-report")
 class VibecodingUsageDailyReport:
     @workflows.workflow.entrypoint
     async def run(self, inp: ReportInput) -> dict:
-        t = inp.team
-        team_mtd = await grafana_query(f'sum(increase(litellm_key_db_spend{{team="{t}"}}[16d]))')
-        team_24h = await grafana_query(f'sum(increase(litellm_key_db_spend{{team="{t}"}}[24h]))')
-        over20k = await grafana_query(f'count(sum by (user_email) (increase(litellm_key_db_spend{{team="{t}"}}[16d])) > 20000)')
+        team = await team_info(inp.team_id)
+        month_start = (team.get("budget_reset_at") or "")[:10] or datetime.now(timezone.utc).strftime("%Y-%m-01")
+        users = await user_mtd(inp.team_id, month_start)
         return {
             "generated_at": datetime.now(timezone.utc).isoformat(),
-            "team": t,
-            "team_mtd_usd": round(team_mtd, 2),
-            "team_last24h_usd": round(team_24h, 2),
-            "users_over_20k": int(over20k),
+            "team": team.get("team_alias"),
+            "team_mtd_usd": round(float(team.get("spend") or 0), 2),
+            "team_max_budget_usd": team.get("max_budget"),
+            "users_over_20k": sum(1 for u in users if u["over_20k"]),
+            "top_users": users[:50],
+            "all_users": users,
             "full_table_csv": "https://drive.google.com/file/d/1bZUBNo5aNITtqJswqz0LWsX3-gMSRb_Q/view?usp=drivesdk",
         }
