@@ -1,7 +1,6 @@
 import os
 from datetime import datetime, timezone
 
-import httpx
 from pydantic import BaseModel
 
 import mistralai.workflows as workflows
@@ -16,6 +15,7 @@ class ReportInput(BaseModel):
 
 @workflows.activity()
 async def team_info(team_id: str) -> dict:
+    import httpx
     key = os.environ["LITELLM_MGMT_KEY"]
     async with httpx.AsyncClient(timeout=30.0) as client:
         r = await client.get(f"{GW}/team/info", params={"team_id": team_id},
